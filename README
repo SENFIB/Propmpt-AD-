@@ -1,0 +1,345 @@
+# ESMAIRO AI ADS
+## Free, Local-First AI Product Video Advertising Studio
+
+### 1. PROJECT MISSION
+
+Build a complete, professional AI-powered product advertising video generator.
+
+The application must allow users to upload product photographs, enter basic product information, select a video duration and generate a complete advertising video automatically.
+
+The system must be reusable across different product categories, brands and industries.
+
+**ABSOLUTE REQUIREMENT: The entire production workflow must operate without paid APIs, subscriptions, credits or mandatory cloud services.**
+
+The application must prioritize local execution and open-source technologies.
+
+Do not build a demo, mockup or non-functional prototype. Build a working application.
+
+### 2. YOUR ROLE AS THE DEVELOPMENT AGENT
+
+You are the lead software architect, AI engineer and full-stack developer.
+
+You must:
+
+- Read this README completely before starting.
+- Inspect the entire repository before modifying anything.
+- Design the architecture and implement the actual application.
+- Select suitable open-source models and tools.
+- Verify their availability, licensing and hardware requirements.
+- Create all necessary source files, configurations and documentation.
+- Test implemented functionality.
+- Fix errors instead of hiding or ignoring them.
+- Maintain project documentation as development progresses.
+
+Do not stop after creating a plan. Continue implementing the project.
+
+Never claim a feature works unless it has actually been implemented and tested.
+
+### 3. ZERO-COST REQUIREMENT
+
+The project must not require:
+
+- Paid APIs.
+- Paid AI subscriptions.
+- Paid video generation credits.
+- Paid voice generation services.
+- Paid hosting or cloud rendering.
+- Mandatory third-party accounts.
+
+Prefer locally executed, open-source models and software.
+
+All external services must be optional. The core application must not depend on them.
+
+Do not silently introduce paid services or trial-based services.
+
+Use free and legally compatible model weights. Check the license of every model before integration.
+
+Internet access may be used to download software and model files, but video generation must run locally.
+
+Document storage requirements, download sizes and hardware limitations.
+
+### 4. USER INTERFACE
+
+Build a clean, modern and professional interface.
+
+The user must be able to enter:
+
+- Brand name.
+- Product name.
+- Product category.
+- Product description.
+- Genuine product specifications and benefits.
+- Target audience (optional).
+- Desired video duration.
+- Uploaded product photographs.
+- Optional visual style.
+
+Supported categories must include:
+
+- Medical equipment.
+- Home appliances.
+- Skincare and cosmetics.
+- Computer equipment.
+- Electronics.
+- Clothing and fashion.
+- Food and beverages.
+- Industrial equipment.
+- Furniture.
+- Other products.
+
+The system must also support unknown or custom categories.
+
+The user should not need to write complicated prompts.
+
+### 5. AUTOMATIC PRODUCT ANALYSIS
+
+Analyze uploaded photographs and user-provided information.
+
+Identify the product category, visual characteristics, packaging, colors, branding and available product details.
+
+Never invent technical specifications, medical benefits, prices, certifications or guarantees.
+
+When information is missing, avoid unsupported claims.
+
+Use the uploaded photographs as the primary visual reference.
+
+### 6. ADVERTISING CONCEPT AND SCRIPT
+
+Automatically create a unique advertising concept for every product.
+
+Generate a natural Persian advertising script containing:
+
+1. An engaging opening.
+2. Product introduction.
+3. Genuine features and benefits.
+4. Appropriate persuasive messaging.
+5. A memorable ending.
+
+The creative direction must adapt to the product category.
+
+Medical equipment must not be advertised using unsupported health claims. Other regulated or sensitive product categories must also follow applicable advertising rules.
+
+Avoid repetitive templates and generic advertising scripts.
+
+### 7. VIDEO GENERATION
+
+Generate actual video scenes with meaningful motion.
+
+Do not substitute:
+
+- Static images.
+- Slideshows.
+- Simple zoom effects.
+- Ken Burns animations.
+- Repeated still photographs.
+
+Use suitable open-source image-to-video or text-to-video models that can run locally.
+
+The system should:
+
+- Divide the advertisement into appropriate scenes.
+- Generate individual video shots.
+- Maintain visual consistency.
+- Use cinematic camera movements.
+- Create realistic lighting and environments.
+- Combine shots into one coherent advertisement.
+
+Prioritize product identity and reference-image consistency.
+
+Do not distort product shapes, logos, labels, colors or packaging.
+
+If a model cannot preserve a product detail reliably, use a more controlled composition rather than inventing a replacement.
+
+### 8. PERSIAN VOICE GENERATION
+
+Provide a natural adult female Iranian Persian narrator.
+
+Requirements:
+
+- Native Iranian Persian pronunciation.
+- Natural conversational delivery.
+- Warm and professional advertising tone.
+- Correct pronunciation.
+- Appropriate pacing and pauses.
+- Clear and understandable speech.
+
+Use locally runnable, open-source text-to-speech technology.
+
+Do not require voice cloning or impersonation of a real person.
+
+If the selected TTS model does not support natural Persian, report the limitation and provide alternative compatible models. Never pretend that unsupported Persian voice generation works.
+
+### 9. MUSIC AND SOUND
+
+Generate or integrate suitable background music and sound effects using free, legally usable resources.
+
+The narration must remain clear and louder than background music.
+
+Synchronize narration, music and scene transitions.
+
+Do not use copyrighted commercial music without permission.
+
+### 10. VIDEO EDITING AND EXPORT
+
+Use reliable local video processing software, such as FFmpeg.
+
+Combine generated scenes, narration, music, sound effects and optional Persian subtitles.
+
+Default output:
+
+- Vertical 9:16.
+- 1080 × 1920 when supported.
+- 30 FPS.
+- MP4.
+- High-quality audio.
+- No watermark.
+
+Allow the user to select supported output durations, resolutions and formats.
+
+Respect the requested duration as closely as technically possible.
+
+### 11. HARDWARE DETECTION
+
+Before downloading or loading large models, inspect available hardware.
+
+Detect:
+
+- Operating system.
+- CPU.
+- GPU.
+- Available GPU memory.
+- System RAM.
+- Available disk space.
+
+Select compatible models and configurations automatically.
+
+Provide clear warnings when hardware is insufficient.
+
+Support lower-resolution and lower-resource modes when possible.
+
+Never promise that every model can run on every computer.
+
+### 12. APPLICATION ARCHITECTURE
+
+Use a modular architecture.
+
+Separate the application into:
+
+- User interface.
+- Product analysis.
+- Script generation.
+- Scene planning.
+- Video generation.
+- Voice generation.
+- Music and sound.
+- Video assembly.
+- Quality control.
+- Export management.
+
+Each module must be replaceable without rewriting the entire application.
+
+Keep configuration separate from source code.
+
+Use reusable workflows and maintain clear error handling.
+
+### 13. PROJECT STRUCTURE
+
+Create a maintainable repository structure. You may improve this proposed structure when technically justified.
+
+```text
+ESMAIRO-AI-ADS/
+├── README.md
+├── docs/
+│   ├── ARCHITECTURE.md
+│   ├── INSTALLATION.md
+│   ├── MODELS.md
+│   └── TROUBLESHOOTING.md
+├── app/
+├── core/
+│   ├── product_analysis/
+│   ├── script_generation/
+│   ├── scene_planning/
+│   ├── video_generation/
+│   ├── voice_generation/
+│   ├── audio_processing/
+│   ├── video_editing/
+│   └── quality_control/
+├── workflows/
+├── models/
+├── assets/
+├── output/
+├── temp/
+├── config/
+├── scripts/
+└── tests/
+```
+
+Do not store large model weights or generated videos in Git.
+
+Use appropriate Git ignore rules.
+
+### 14. QUALITY CONTROL
+
+Before exporting, validate:
+
+- Product appearance and consistency.
+- Scene continuity.
+- Actual video motion.
+- Persian text and pronunciation.
+- Narration quality.
+- Audio synchronization.
+- Video duration.
+- Resolution and frame rate.
+- Export integrity.
+
+Report errors honestly.
+
+Allow regeneration of individual scenes rather than forcing the user to regenerate the entire advertisement.
+
+### 15. PRIVACY AND STORAGE
+
+Keep uploaded product photographs, generated scripts and videos on the user's device by default.
+
+Do not upload user data to external services.
+
+Do not collect unnecessary personal information.
+
+Provide a way to manage and delete generated files.
+
+### 16. DEVELOPMENT PRIORITIES
+
+Implement the project in this order:
+
+1. Inspect hardware and select compatible open-source models.
+2. Build the application interface.
+3. Implement product input and image upload.
+4. Implement product analysis and Persian script generation.
+5. Implement automatic scene planning.
+6. Integrate local video generation.
+7. Integrate Persian voice generation.
+8. Implement music and audio processing.
+9. Implement automatic video editing and export.
+10. Implement quality control.
+11. Test the complete end-to-end workflow.
+12. Document installation and usage.
+
+Do not build fake buttons or placeholder generation functions.
+
+If a component cannot be implemented with available free models, explain why and investigate alternatives.
+
+### 17. FINAL ACCEPTANCE CRITERIA
+
+The project is complete only when a user can:
+
+1. Launch the application locally.
+2. Enter a brand and product name.
+3. Select a product category.
+4. Upload product photographs.
+5. Choose the desired video duration.
+6. Start automatic production.
+7. Receive an actual rendered advertising video.
+8. Play and save the final MP4 file.
+
+The workflow must not require paid services or subscriptions.
+
+**FINAL DIRECTIVE: Build a real, modular, reusable and fully documented local AI advertising production system. Prioritize zero cost, product accuracy, genuine video generation, natural Iranian Persian narration and professional advertising quality. Do not stop at planning or documentation. Implement, test and document the actual software.**
