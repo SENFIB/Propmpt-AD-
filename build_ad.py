@@ -293,8 +293,8 @@ def make_action_seq():
                 eye_box=(455, 565, 680, 685), blinks=[1.6, 3.3, 5.1, 7.2, 9.0]),
         6: dict(variants={"blink": f"{A}/v6_blink.png", "typing": f"{A}/v6_typing.png"},
                 align_box=(310, 280, 620, 690),
-                hands_box=(315, 1255, 640, 1490),
-                eye_box=(350, 445, 600, 555), blinks=[1.4, 3.0, 4.8, 6.6, 8.5]),
+                hands_box=(250, 1250, 645, 1495),
+                eye_box=(345, 460, 565, 550), blinks=[1.4, 3.0, 4.8, 6.6, 8.5]),
     }
     for i, cfg in cfgs.items():
         for f in os.listdir("temp/frames"):
