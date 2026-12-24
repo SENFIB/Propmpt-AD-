@@ -15,7 +15,7 @@ FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 SCENES = [
     ("assets/scenes/scene1_opening.png", "به ESMAIRO خوش اومدید"),
-    ("assets/scenes/scene2_barista.png", "قهوه تخصصی، لاته‌آرت باریستا"),
+    ("assets/scenes/scene2_barista.png", "قهوه تخصصی با لاته‌آرت"),
     ("assets/scenes/scene3_shop.png", "فضای شیک و دنج قهوه‌فروشی"),
     ("assets/scenes/scene4_drinks.png", "قهوه، هات چاکلت، چایی و دمنوش"),
     ("assets/scenes/scene5_treats.png", "بستنی، شیک و دسرهای خوشمزه"),
@@ -24,9 +24,9 @@ SCENES = [
     ("assets/scenes/scene8_final.png", "حس خوب هر روز — ESMAIRO"),
 ]
 NARR = ["part1.mp3", "part2_new.mp3", "part3_new.mp3", "part4.mp3", "part5.mp3"]
-STEAM_CFG = {1: (565, 745), 8: (577, 740)}   # cup rim anchors (bg-space)
+STEAM_CFG = {1: (565, 745), 2: (632, 1305), 3: (616, 1460), 8: (577, 740)}   # cup rim anchors (bg-space)
 RIPPLE_SCENES = (1, 8)                        # coffee-surface shimmer
-BEAN_SCENES = (1, 7, 8)                      # floating bean sprites
+BEAN_SCENES = (1, 3, 7, 8)                   # floating bean sprites
 
 def sh(cmd):
     r = subprocess.run(cmd, shell=True, capture_output=True, text=True)
@@ -40,6 +40,9 @@ def reshape(t):
 
 def prep_frames():
     os.makedirs("temp/frames", exist_ok=True)
+    for f in os.listdir("temp/frames"):
+        if f.startswith("act"):
+            os.remove(f"temp/frames/{f}")
     logo_font = ImageFont.truetype(FONT, 76)
     sub_font = ImageFont.truetype(FONT, 30)
     cap_font = ImageFont.truetype(FONT, 52)
@@ -176,6 +179,10 @@ def make_steam():
             t = f / FPS
             if k == 0:
                 cropx, cropy = tw * t / SEG, th // 2
+            elif k == 1:
+                cropx, cropy = tw // 2, th * t / SEG
+            elif k == 2:
+                cropx, cropy = tw * (1 - t / SEG), th // 2
             else:
                 cropx, cropy = tw // 2, th * (1 - t / SEG)
             sx, sy = cax - cropx, cay - cropy
@@ -392,6 +399,50 @@ def make_action_seq():
                 f"temp/frames/act{i}_{f:03d}.jpg", quality=92)
         print(f"action seq {i} ok (variants: {sorted(vars_)})")
 
+def make_object_seq():
+    """v9: character-free REAL motion — pitcher tips into its pour with a
+    traveling milk-stream pulse (scene 2); laptop screen glow breathes (scene 6)."""
+    cfgs = {
+        2: dict(tilt_box=(140, 490, 545, 1030),
+                stream_box=(572, 800, 598, 1286)),
+    }
+    for i, cfg in cfgs.items():
+        for f in os.listdir("temp/frames"):
+            if f.startswith(f"act{i}_"):
+                os.remove(f"temp/frames/{f}")
+        base = np.asarray(Image.open(f"temp/frames/bg{i}.jpg").convert("RGB")).astype(np.float32)
+        tilt_a = _alpha_box(cfg["tilt_box"], blur=20)
+        sx0, sy0, sx1, sy1 = cfg["stream_box"]
+        sl = base[sy0:sy1, sx0:sx1].mean(axis=2)
+        p20, p50, p80 = (float(np.percentile(sl, q)) for q in (20, 50, 80))
+        amp = max(6.0, (p80 - p20) * 0.5)
+        print(f"scene{i} stream lum p20={p20:.0f} p50={p50:.0f} p80={p80:.0f} amp={amp:.0f}")
+        for f in range(SEG * FPS):
+            t = f / FPS
+            cur = base.copy()
+            # 1) pitcher tips from upright into the pour (solid rotation, 0-1.9s)
+            if t < 1.9:
+                ang = 6.0 if t < 0.9 else 6.0 * (1.0 - (t - 0.9) / 1.0)
+                if ang > 0.05:
+                    bx0, by0, bx1, by1 = cfg["tilt_box"]
+                    patch = Image.fromarray(np.clip(base[by0:by1, bx0:bx1], 0, 255).astype(np.uint8))
+                    patch = patch.rotate(ang, resample=Image.BICUBIC)
+                    placed = base.copy()
+                    placed[by0:by1, bx0:bx1] = np.asarray(patch).astype(np.float32)
+                    _paste(cur, placed, tilt_a)
+            # 2) milk stream: traveling density bands — liquid flowing downward
+            reg = cur[sy0:sy1, sx0:sx1]
+            lum = reg.mean(axis=2)
+            yy = np.arange(sy0, sy1, dtype=np.float32)[:, None]
+            thr = p50 + amp * np.sin(2 * np.pi * 1.5 * t - yy / 60.0)
+            m = lum > thr
+            reg[~m] *= 0.78
+            lift = m & (lum < p80)
+            reg[lift] = np.minimum(255.0, reg[lift] + 20)
+            Image.fromarray(np.clip(cur, 0, 255).astype(np.uint8)).save(
+                f"temp/frames/act{i}_{f:03d}.jpg", quality=92)
+        print(f"object seq {i} ok")
+
 def make_segments():
     for i in range(1, 9):
         xy = pan_expr(i)
@@ -543,7 +594,7 @@ if __name__ == "__main__":
     make_ripple()
     make_steam()
     make_beans()
-    make_action_seq()
+    make_object_seq()
     make_segments()
     concat_video()
     make_particles()
