@@ -226,13 +226,138 @@ def make_beans():
         im.save(f"temp/beansf/b{f:03d}.png")
     print("beans ok")
 
+def _prep_variant(path):
+    im = Image.open(path).convert("RGB")
+    sw, sh_ = im.size
+    if sw / sh_ > W / H:
+        nw = int(sh_ * W / H); x0 = (sw - nw) // 2
+        im = im.crop((x0, 0, x0 + nw, sh_))
+    else:
+        nh = int(sw * H / W); y0 = (sh_ - nh) // 2
+        im = im.crop((0, y0, sw, y0 + nh))
+    return np.asarray(im.resize((W, H), Image.LANCZOS)).astype(np.float32)
+
+def _global_shift(ref, img):
+    a, b = ref.mean(axis=2), img.mean(axis=2)
+    A, B = np.fft.rfft2(a), np.fft.rfft2(b)
+    R = A * np.conj(B); R /= (np.abs(R) + 1e-9)
+    r = np.fft.irfft2(R, s=a.shape)
+    dy, dx = np.unravel_index(np.argmax(r), r.shape)
+    if dy > a.shape[0] // 2: dy -= a.shape[0]
+    if dx > a.shape[1] // 2: dx -= a.shape[1]
+    return int(dx), int(dy)
+
+def _match(base, var, box, search=90):
+    """Residual (dx,dy) so that var's box content aligns onto base's box."""
+    x0, y0, x1, y1 = box
+    tpl = base[y0:y1, x0:x1].mean(axis=2)
+    ht, wt = tpl.shape
+    sx0, sy0 = max(0, x0 - search), max(0, y0 - search)
+    sx1, sy1 = min(W, x1 + search), min(H, y1 + search)
+    reg = var[sy0:sy1, sx0:sx1].mean(axis=2)
+    H2, W2 = reg.shape
+    if H2 < ht or W2 < wt:
+        return 0, 0
+    F = np.fft.rfft2(reg, s=(H2, W2))
+    T = np.fft.rfft2(tpl[::-1, ::-1], s=(H2, W2))
+    corr = np.fft.irfft2(F * T, s=(H2, W2))
+    valid = corr[:H2 - ht + 1, :W2 - wt + 1]
+    iy, ix = np.unravel_index(np.argmax(valid), valid.shape)
+    return int(ix + sx0 - x0), int(iy + sy0 - y0)
+
+def _alpha_box(box, blur=18):
+    m = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(m).rounded_rectangle(box, radius=28, fill=255)
+    return np.asarray(m.filter(ImageFilter.GaussianBlur(blur))).astype(np.float32) / 255.0
+
+def _paste(dst, src, alpha):
+    dst[:] = dst * (1.0 - alpha[..., None]) + src * alpha[..., None]
+
+def make_action_seq():
+    """v5: real character animation — pour starts, blinks, typing, head sway."""
+    A = "assets/scenes"
+    cfgs = {
+        2: dict(variants={"blink": f"{A}/v2_blink.png"},
+                stream_box=(425, 1195, 495, 1320),
+                morph_box=(225, 1060, 700, 1440), morph_t0=1.6, morph_t1=2.4,
+                hand_box=(220, 1055, 500, 1250),
+                eye_box=(420, 480, 640, 610), blinks=[3.1, 6.2, 8.9]),
+        3: dict(variants={"blink": f"{A}/v3_blink.png"},
+                head_box=(290, 360, 715, 1080),
+                eye_box=(455, 565, 680, 685), blinks=[2.4, 5.5, 8.3]),
+        6: dict(variants={"blink": f"{A}/v6_blink.png", "typing": f"{A}/v6_typing.png"},
+                hands_box=(315, 1255, 640, 1490),
+                eye_box=(350, 445, 600, 555), blinks=[1.9, 4.8, 7.7]),
+    }
+    for i, cfg in cfgs.items():
+        for f in os.listdir("temp/frames"):
+            if f.startswith(f"act{i}_"):
+                os.remove(f"temp/frames/{f}")
+        base = np.asarray(Image.open(f"temp/frames/bg{i}.jpg").convert("RGB")).astype(np.float32)
+        vars_ = {}
+        for k, p in cfg["variants"].items():
+            if not os.path.exists(p):
+                continue
+            v = _prep_variant(p)
+            dx, dy = _global_shift(base, v)
+            v = np.roll(v, (dy, dx), axis=(0, 1))
+            box = cfg["eye_box"] if k == "blink" else cfg["hands_box"]
+            rx, ry = _match(base, v, box)
+            vars_[k] = np.roll(v, (ry, rx), axis=(0, 1))
+        if not vars_ and "head_box" not in cfg:
+            continue
+        alphas = {}
+        for k in vars_:
+            box = cfg["eye_box"] if k == "blink" else cfg["hands_box"]
+            alphas[k] = _alpha_box(box, blur=14 if k == "blink" else 18)
+        head_a = _alpha_box(cfg["head_box"], blur=20) if "head_box" in cfg else None
+        hand_a = _alpha_box(cfg["hand_box"], blur=16) if "hand_box" in cfg else None
+        streamless, morph_a = base, None
+        if "stream_box" in cfg:
+            x0, y0, x1, y1 = cfg["stream_box"]
+            streamless = base.copy()
+            left = base[y0:y1, x0 - 1:x0][:, 0]
+            right = base[y0:y1, x1:x1 + 1][:, 0]
+            for j, xx in enumerate(range(x0, x1)):
+                w = (j + 1) / (x1 - x0 + 1)
+                streamless[y0:y1, xx] = left * (1 - w) + right * w
+            morph_a = _alpha_box(cfg["morph_box"], blur=18)
+        for f in range(SEG * FPS):
+            t = f / FPS
+            cur = base.copy()
+            if morph_a is not None and t < cfg["morph_t1"]:
+                a = 1.0 if t < cfg["morph_t0"] else 1.0 - (t - cfg["morph_t0"]) / (cfg["morph_t1"] - cfg["morph_t0"])
+                _paste(cur, streamless, morph_a * a)
+            if hand_a is not None and t >= cfg["morph_t1"]:
+                sx = int(round(2.0 * math.sin(2 * math.pi * t / 1.6)))
+                sy = int(round(1.2 * math.sin(2 * math.pi * t / 2.3 + 1.0)))
+                if sx or sy:
+                    _paste(cur, np.roll(base, (sy, sx), axis=(0, 1)), hand_a)
+            if head_a is not None:
+                sx = int(round(1.5 * math.sin(2 * math.pi * t / 3.3)))
+                sy = int(round(1.0 * math.sin(2 * math.pi * t / 4.7 + 0.8)))
+                if sx or sy:
+                    _paste(cur, np.roll(base, (sy, sx), axis=(0, 1)), head_a)
+            if "typing" in vars_ and int(t / 0.3) % 2 == 1:
+                _paste(cur, vars_["typing"], alphas["typing"])
+            if "blink" in vars_:
+                for bt in cfg["blinks"]:
+                    if bt <= t < bt + 0.17:
+                        _paste(cur, vars_["blink"], alphas["blink"])
+                        break
+            Image.fromarray(np.clip(cur, 0, 255).astype(np.uint8)).save(
+                f"temp/frames/act{i}_{f:03d}.jpg", quality=92)
+        print(f"action seq {i} ok (variants: {sorted(vars_)})")
+
 def make_segments():
     for i in range(1, 9):
         xy = pan_expr(i)
         ins, g = [], []
         idx = 0
-        if i in RIPPLE_SCENES and os.path.exists(f"temp/frames/seq{i}_000.jpg"):
+        if i in RIPPLE_SCENES and os.path.exists(f"temp/frames/seq{i}_299.jpg"):
             ins.append(f"-framerate {FPS} -i temp/frames/seq{i}_%03d.jpg")
+        elif os.path.exists(f"temp/frames/act{i}_299.jpg"):
+            ins.append(f"-framerate {FPS} -i temp/frames/act{i}_%03d.jpg")
         else:
             ins.append(f"-loop 1 -framerate {FPS} -t {SEG} -i temp/frames/bg{i}.jpg")
         g.append(f"[0:v]scale={PW}:{PH}:flags=lanczos,crop={W}:{H}:{xy},format=yuv420p[bg]")
@@ -375,6 +500,7 @@ if __name__ == "__main__":
     make_ripple()
     make_steam()
     make_beans()
+    make_action_seq()
     make_segments()
     concat_video()
     make_particles()
