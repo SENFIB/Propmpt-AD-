@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""ESMAIRO 80s ad v3 — alive motion: pan + handheld sway + rotation, steam on cups,
-light flicker, floating dust. NO zoom in/out."""
+"""ESMAIRO 80s ad v4 — SUBJECT motion (floating beans, coffee ripple, steam),
+smooth pan only (no zoom, no camera shake). Hijab scenes in place."""
 import os, subprocess, math, wave, random
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -10,8 +10,7 @@ from mutagen.mp3 import MP3
 
 FF = "/usr/local/lib/python3.11/dist-packages/imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v9.0.2"
 W, H, FPS, SEG = 1080, 1920, 30, 10
-PW, PH = 1458, 2592        # panning canvas (1.35x) -> faster travel
-INSET = 24                 # keeps rotate's black corners out of frame
+PW, PH = 1458, 2592        # panning canvas (1.35x)
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 SCENES = [
@@ -25,8 +24,9 @@ SCENES = [
     ("assets/scenes/scene8_final.png", "حس خوب هر روز — ESMAIRO"),
 ]
 NARR = ["part1.mp3", "part2_new.mp3", "part3_new.mp3", "part4.mp3", "part5.mp3"]
-# steam anchors: cup rim in bg-space of scene1 / scene8
-STEAM_CFG = {1: (565, 745), 8: (577, 740)}
+STEAM_CFG = {1: (565, 745), 8: (577, 740)}   # cup rim anchors (bg-space)
+RIPPLE_SCENES = (1, 8)                        # coffee-surface shimmer
+BEAN_SCENES = (1, 7, 8)                      # floating bean sprites
 
 def sh(cmd):
     r = subprocess.run(cmd, shell=True, capture_output=True, text=True)
@@ -56,7 +56,6 @@ def prep_frames():
         im.save(f"temp/frames/bg{i}.jpg", quality=95)
         ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         if i == 5:
-            # cinematic bottom fade — conceals stock-photo badge/watermark
             ys = np.arange(H, dtype=np.float64)
             a = np.zeros(H)
             m = (ys >= 1080) & (ys < 1240)
@@ -94,33 +93,91 @@ def prep_frames():
         print(f"frame {i} ok")
 
 def pan_expr(i):
-    """Constant-speed pan + handheld micro-wobble, alternating directions, NO zoom."""
+    """Smooth constant-speed pan, alternating directions. No zoom, no shake."""
     k = (i - 1) % 4
-    tw, th = PW - W - 2 * INSET, PH - H - 2 * INSET      # 330, 624
-    wx = "+7*sin(2*PI*t/4.3)+4*sin(2*PI*t/1.9+1)"
-    wy = "+6*sin(2*PI*t/5.1+2)+3*sin(2*PI*t/2.2)"
-    cx, cy = INSET + tw // 2, INSET + th // 2
-    if k == 0:   x, y = f"{INSET}+{tw}*t/{SEG}{wx}", f"{cy}{wy}"
-    elif k == 1: x, y = f"{cx}{wx}", f"{INSET}+{th}*t/{SEG}{wy}"
-    elif k == 2: x, y = f"{INSET}+{tw}*(1-t/{SEG}){wx}", f"{cy}{wy}"
-    else:        x, y = f"{cx}{wx}", f"{INSET}+{th}*(1-t/{SEG}){wy}"
-    xe = f"min(max({x},{INSET}),{PW - W - INSET})"
-    ye = f"min(max({y},{INSET}),{PH - H - INSET})"
-    return f"x='{xe}':y='{ye}'"
+    tw, th = PW - W, PH - H                      # 378, 672
+    if k == 0:   return f"x='{tw}*t/{SEG}':y='{th//2}'"
+    if k == 1:   return f"x='{tw//2}':y='{th}*t/{SEG}'"
+    if k == 2:   return f"x='{tw}*(1-t/{SEG})':y='{th//2}'"
+    return f"x='{tw//2}':y='{th}*(1-t/{SEG})'"
+
+def detect_coffee(path):
+    """Locate the dark coffee surface inside the gold rim (vision-free)."""
+    a = np.asarray(Image.open(path).convert("RGB")).astype(int)
+    R, G, B = a[:, :, 0], a[:, :, 1], a[:, :, 2]
+    gold = (R > 185) & (G > 115) & (B < 115) & (R - B > 70)
+    gold[:600] = False; gold[960:] = False
+    gold[:, :280] = False; gold[:, 840:] = False
+    rows = gold.sum(axis=1)
+    if rows.max() < 60:
+        return None
+    band = np.nonzero(rows > 0.45 * rows.max())[0]
+    ytop = int(band.min())
+    cols = gold[band.min():band.max() + 1].sum(axis=0)
+    gx = np.nonzero(cols > 0)[0]
+    gx0, gx1 = int(gx.min()), int(gx.max())
+    if gx1 - gx0 < 120:
+        return None
+    # dark coffee inside the opening
+    luma = a.mean(axis=2)
+    dark = luma < 85
+    box = np.zeros_like(dark)
+    box[ytop + 10:ytop + int((gx1 - gx0) * 0.5) + 20, gx0 + 14:gx1 - 14] = True
+    sel = dark & box
+    ys, xs = np.nonzero(sel)
+    if len(xs) < 600:
+        return None
+    x0, x1 = int(np.percentile(xs, 3)), int(np.percentile(xs, 97))
+    y0, y1 = int(np.percentile(ys, 5)), int(np.percentile(ys, 95))
+    if x1 - x0 < 70 or y1 - y0 < 30:
+        return None
+    return x0, x1, y0, y1
+
+def make_ripple():
+    """Liquid shimmer on the coffee surface (baked into bg sequence)."""
+    for i in RIPPLE_SCENES:
+        box = detect_coffee(f"temp/frames/bg{i}.jpg")
+        if not box:
+            print(f"ripple {i}: skipped")
+            continue
+        x0, x1, y0, y1 = box
+        base = np.asarray(Image.open(f"temp/frames/bg{i}.jpg").convert("RGB")).astype(np.float32)
+        hh, ww = y1 - y0, x1 - x0
+        edge = np.clip(np.minimum(np.arange(ww), ww - 1 - np.arange(ww)) / 8.0, 0, 1)[None, :, None]
+        for f in range(SEG * FPS):
+            t = f / FPS
+            reg = base[y0:y1, x0:x1]
+            out = reg.copy()
+            for r in range(hh):
+                env = math.sin(math.pi * (r + 0.5) / hh) ** 0.7
+                if env < 0.05:
+                    continue
+                shift = 2.6 * env * math.sin(2 * math.pi * (r / 7.5) + t * 2 * math.pi * 1.15)
+                if abs(shift) < 0.12:
+                    continue
+                xs = np.clip(np.arange(ww) + shift, 0, ww - 1)
+                for c in range(3):
+                    out[r, :, c] = np.interp(xs, np.arange(ww), reg[r, :, c])
+            out = reg * (1 - edge) + out * edge
+            frame = base.copy()
+            frame[y0:y1, x0:x1] = out
+            Image.fromarray(frame.astype(np.uint8)).save(
+                f"temp/frames/seq{i}_{f:03d}.jpg", quality=95)
+        print(f"ripple {i} ok box={box}")
 
 def make_steam():
-    """White rising steam locked to the cup's pan path (screen-blended in segs)."""
+    """Rising white steam locked to the cup's pan path."""
     os.makedirs("temp/steamf", exist_ok=True)
-    tw, th = PW - W - 2 * INSET, PH - H - 2 * INSET
+    tw, th = PW - W, PH - H
     for i, (ax, ay) in STEAM_CFG.items():
         k = (i - 1) % 4
         cax, cay = ax * PW / W, ay * PH / H
         for f in range(SEG * FPS):
             t = f / FPS
             if k == 0:
-                cropx, cropy = INSET + tw * t / SEG, INSET + th // 2
-            else:  # k == 3
-                cropx, cropy = INSET + tw // 2, INSET + th * (1 - t / SEG)
+                cropx, cropy = tw * t / SEG, th // 2
+            else:
+                cropx, cropy = tw // 2, th * (1 - t / SEG)
             sx, sy = cax - cropx, cay - cropy
             im = Image.new("RGB", (W, H), (0, 0, 0))
             d = ImageDraw.Draw(im, "RGBA")
@@ -141,21 +198,57 @@ def make_steam():
            f'-preset medium -crf 12 -pix_fmt yuv420p temp/steam{i}.mp4')
         print(f"steam {i} ok")
 
+def make_beans():
+    """Floating roasted-bean sprites drifting and rotating — real object motion."""
+    os.makedirs("temp/beansf", exist_ok=True)
+    rng = random.Random(21)
+    beans = [dict(x=rng.uniform(0, W), y=rng.uniform(0, H),
+                  vx=rng.uniform(12, 40) * (1 if rng.random() < 0.7 else -1),
+                  vy=rng.uniform(-28, -8), L=rng.uniform(30, 64),
+                  rot=rng.uniform(0, 360), vr=rng.uniform(-75, 75))
+             for _ in range(7)]
+    for f in range(SEG * FPS):
+        t = f / FPS
+        im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        for b in beans:
+            x = (b["x"] + b["vx"] * t) % (W + 200) - 100
+            y = (b["y"] + b["vy"] * t) % (H + 200) - 100
+            L = int(b["L"]); S = int(L * 1.6)
+            sp = Image.new("RGBA", (2 * S, S), (0, 0, 0, 0))
+            d = ImageDraw.Draw(sp)
+            d.ellipse([0.5 * S, 0.20 * S, 1.5 * S, 0.80 * S], fill=(74, 44, 24, 255))
+            d.ellipse([0.62 * S, 0.28 * S, 1.38 * S, 0.64 * S], fill=(97, 61, 33, 255))
+            d.line([0.78 * S, 0.50 * S, 1.22 * S, 0.50 * S],
+                   fill=(44, 25, 13, 255), width=max(2, int(L * 0.08)))
+            d.ellipse([0.82 * S, 0.32 * S, 1.06 * S, 0.44 * S], fill=(142, 100, 60, 255))
+            sp = sp.rotate(b["rot"] + b["vr"] * t, resample=Image.BICUBIC)
+            im.alpha_composite(sp, (int(x - S), int(y - S // 2)))
+        im.save(f"temp/beansf/b{f:03d}.png")
+    print("beans ok")
+
 def make_segments():
     for i in range(1, 9):
         xy = pan_expr(i)
-        base = (f'{FF} -y -loop 1 -framerate {FPS} -t {SEG} -i temp/frames/bg{i}.jpg '
-                f'-loop 1 -framerate {FPS} -t {SEG} -i temp/frames/ov{i}.png')
-        chain = (f'[0:v]scale={PW}:{PH}:flags=lanczos,'
-                 f"rotate=a='0.005*sin(2*PI*t/5.3)+0.0035*sin(2*PI*t/2.3+1.7)':c=black,"
-                 f'crop={W}:{H}:{xy},format=yuv420p[bg];[bg][1:v]overlay=0:0[vo]')
-        if i in STEAM_CFG:
-            base += f' -i temp/steam{i}.mp4'
-            chain += (';[vo]format=gbrp[v0];[2:v]format=gbrp[st];'
-                      '[v0][st]blend=all_mode=screen:shortest=1,format=yuv420p[v]')
+        ins, g = [], []
+        idx = 0
+        if i in RIPPLE_SCENES and os.path.exists(f"temp/frames/seq{i}_000.jpg"):
+            ins.append(f"-framerate {FPS} -i temp/frames/seq{i}_%03d.jpg")
         else:
-            chain += ';[vo]format=yuv420p[v]'
-        sh(f'{base} -filter_complex "{chain}" -map "[v]" '
+            ins.append(f"-loop 1 -framerate {FPS} -t {SEG} -i temp/frames/bg{i}.jpg")
+        g.append(f"[0:v]scale={PW}:{PH}:flags=lanczos,crop={W}:{H}:{xy},format=yuv420p[bg]")
+        cur, idx = "bg", 1
+        if i in STEAM_CFG:
+            ins.append(f"-i temp/steam{i}.mp4")
+            g.append(f"[{cur}]format=gbrp[c0];[{idx}:v]format=gbrp[st];"
+                     f"[c0][st]blend=all_mode=screen:shortest=1,format=yuv420p[bg2]")
+            cur, idx = "bg2", idx + 1
+        if i in BEAN_SCENES:
+            ins.append(f"-framerate {FPS} -i temp/beansf/b%03d.png")
+            g.append(f"[{cur}][{idx}:v]overlay=0:0,format=yuv420p[bg3]")
+            cur, idx = "bg3", idx + 1
+        ins.append(f"-loop 1 -framerate {FPS} -t {SEG} -i temp/frames/ov{i}.png")
+        g.append(f"[{cur}][{idx}:v]overlay=0:0,format=yuv420p[v]")
+        sh(f'{FF} -y {" ".join(ins)} -filter_complex "{ ";".join(g) }" -map "[v]" '
            f'-c:v libx264 -preset medium -crf 18 -r {FPS} -t {SEG} -movflags +faststart temp/seg{i}.mp4')
         print(f"seg {i} ok")
 
@@ -167,7 +260,6 @@ def concat_video():
     print("concat ok")
 
 def make_particles():
-    """10s seamless loop of soft warm dust drifting up (screen-blended later)."""
     w, h, fps, n = 540, 960, 30, 300
     rng = random.Random(7)
     ps = [dict(x=rng.uniform(0, w), y=rng.uniform(0, h), r=rng.uniform(1.6, 5.5),
@@ -193,7 +285,6 @@ def make_particles():
     print("particles ok")
 
 def make_lightwobble():
-    """Subtle global light flicker (screen-blended at the end)."""
     os.makedirs("temp/wob", exist_ok=True)
     for f in range(SEG * FPS):
         t = f / FPS
@@ -266,7 +357,6 @@ def mix_and_fx():
        f'"[0:a]aresample=44100,volume=1.0[n];[1:a]volume=0.24[m];'
        f'[n][m]amix=inputs=2:duration=first:dropout_transition=0,alimiter=limit=0.95[a]" '
        f'-map "[a]" -c:a aac -b:a 192k -t 80 temp/mix.m4a')
-    # floating dust + light flicker over the whole video
     sh(f'{FF} -y -i temp/video_only.mp4 -stream_loop 7 -i temp/particles.mp4 '
        f'-stream_loop 7 -i temp/wobble.mp4 -filter_complex '
        f'"[1:v]scale={W}:{H}:flags=bilinear,format=gbrp[p];'
@@ -282,7 +372,9 @@ def mix_and_fx():
 if __name__ == "__main__":
     os.makedirs("temp", exist_ok=True)
     prep_frames()
+    make_ripple()
     make_steam()
+    make_beans()
     make_segments()
     concat_video()
     make_particles()
