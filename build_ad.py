@@ -248,7 +248,8 @@ def _global_shift(ref, img):
     return int(dx), int(dy)
 
 def _match(base, var, box, search=90):
-    """Residual (dx,dy) so that var's box content aligns onto base's box."""
+    """Placement offset (dx,dy) of base's box content inside var (phase correlation,
+    DC-invariant — raw correlation is biased to the corner on bright images)."""
     x0, y0, x1, y1 = box
     tpl = base[y0:y1, x0:x1].mean(axis=2)
     ht, wt = tpl.shape
@@ -261,8 +262,10 @@ def _match(base, var, box, search=90):
     pad = np.zeros((H2, W2), dtype=np.float64)
     pad[:ht, :wt] = tpl
     F = np.fft.rfft2(reg, s=(H2, W2))
-    T = np.conj(np.fft.rfft2(pad))
-    corr = np.fft.irfft2(F * T, s=(H2, W2))
+    T = np.fft.rfft2(pad, s=(H2, W2))
+    R = F * np.conj(T)
+    R /= (np.abs(R) + 1e-9)
+    corr = np.fft.irfft2(R, s=(H2, W2))
     valid = corr[:H2 - ht + 1, :W2 - wt + 1]
     iy, ix = np.unravel_index(np.argmax(valid), valid.shape)
     return int(ix + sx0 - x0), int(iy + sy0 - y0)
@@ -275,15 +278,32 @@ def _alpha_box(box, blur=18):
 def _paste(dst, src, alpha):
     dst[:] = dst * (1.0 - alpha[..., None]) + src * alpha[..., None]
 
+def _typing_k(t):
+    ph = (t % 0.44) / 0.44
+    if ph < 0.30:
+        return ph / 0.30
+    if ph < 0.50:
+        return 1.0
+    if ph < 0.80:
+        return 1.0 - (ph - 0.50) / 0.30
+    return 0.0
+
+def _diff_alpha(a, b, box, blur=7, thr=16):
+    """Feathered box mask limited to pixels that actually differ between a and b
+    (so only the moving part — lids, hands — is ever replaced)."""
+    d = np.abs(a - b).max(axis=2)
+    m = (d > thr).astype(np.uint8) * 255
+    m = np.asarray(Image.fromarray(m).filter(ImageFilter.GaussianBlur(blur))).astype(np.float32) / 255.0
+    return _alpha_box(box, blur=14) * np.clip(m * 1.4, 0.0, 1.0)
+
 def make_action_seq():
-    """v6: obvious character motion — pitcher tips then pours, frequent blinks,
-    typing hands, visible head/hand sway. All patches aligned on the face."""
+    """v8: REAL motion, zero opacity fades. Typing hands physically travel ~150px
+    up and back in stepped frames; blinks swap only the differing lid pixels;
+    pitcher rotates solid; head/hand sway translate."""
     A = "assets/scenes"
     cfgs = {
         2: dict(variants={"blink": f"{A}/v2_blink.png"},
                 align_box=(330, 400, 740, 700),
-                stream_box=(415, 1185, 505, 1330),
-                morph_box=(405, 1175, 515, 1340), morph_t0=1.0, morph_t1=1.5,
                 tilt_box=(190, 1010, 480, 1370),
                 hand_box=(220, 1055, 500, 1250),
                 eye_box=(420, 480, 640, 610), blinks=[1.9, 3.4, 5.2, 7.0, 8.8]),
@@ -293,7 +313,7 @@ def make_action_seq():
                 eye_box=(455, 565, 680, 685), blinks=[1.6, 3.3, 5.1, 7.2, 9.0]),
         6: dict(variants={"blink": f"{A}/v6_blink.png", "typing": f"{A}/v6_typing.png"},
                 align_box=(310, 280, 620, 690),
-                hands_box=(250, 1250, 645, 1495),
+                hands_box=(235, 1330, 810, 1690),
                 eye_box=(345, 460, 565, 550), blinks=[1.4, 3.0, 4.8, 6.6, 8.5]),
     }
     for i, cfg in cfgs.items():
@@ -302,75 +322,70 @@ def make_action_seq():
                 os.remove(f"temp/frames/{f}")
         base = np.asarray(Image.open(f"temp/frames/bg{i}.jpg").convert("RGB")).astype(np.float32)
         vars_ = {}
+        typing_off = None
         for k, p in cfg["variants"].items():
             if not os.path.exists(p):
                 continue
             v = _prep_variant(p)
             dx, dy = _global_shift(base, v)
             v = np.roll(v, (dy, dx), axis=(0, 1))
-            rx, ry = _match(base, v, cfg["align_box"])
-            vars_[k] = np.roll(v, (ry, rx), axis=(0, 1))
+            if k == "typing":
+                vars_[k] = v                    # keep the natural lifted pose
+                typing_off = (5, -95)           # fingertips hover ~95px above the keys
+            else:
+                rx, ry = _match(base, v, cfg["align_box"])
+                if abs(rx) > 25 or abs(ry) > 25:
+                    rx, ry = 0, 0               # unreliable lock — trust global alignment
+                vars_[k] = np.roll(v, (-ry, -rx), axis=(0, 1))
         if not vars_ and "head_box" not in cfg and "tilt_box" not in cfg:
             continue
-        alphas = {k: _alpha_box(cfg["eye_box"] if k == "blink" else cfg["hands_box"],
-                                blur=14 if k == "blink" else 18) for k in vars_}
+        alphas = {}
+        for k in vars_:
+            if k == "blink":
+                alphas[k] = _diff_alpha(base, vars_[k], cfg["eye_box"])
+            else:  # typing: mask = only the pixels that actually differ (the hands)
+                alphas[k] = _diff_alpha(base, vars_[k], cfg["hands_box"], blur=9)
         head_a = _alpha_box(cfg["head_box"], blur=20) if "head_box" in cfg else None
         hand_a = _alpha_box(cfg["hand_box"], blur=16) if "hand_box" in cfg else None
-        tilt_a, morph_a, streamless = None, None, base
-        if "tilt_box" in cfg:
-            tilt_a = _alpha_box(cfg["tilt_box"], blur=20)
-        if "stream_box" in cfg:
-            x0, y0, x1, y1 = cfg["stream_box"]
-            streamless = base.copy()
-            left = base[y0:y1, x0 - 1:x0][:, 0]
-            right = base[y0:y1, x1:x1 + 1][:, 0]
-            for j, xx in enumerate(range(x0, x1)):
-                w = (j + 1) / (x1 - x0 + 1)
-                streamless[y0:y1, xx] = left * (1 - w) + right * w
-            morph_a = _alpha_box(cfg["morph_box"], blur=16)
+        tilt_a = _alpha_box(cfg["tilt_box"], blur=20) if "tilt_box" in cfg else None
         for f in range(SEG * FPS):
             t = f / FPS
             cur = base.copy()
-            # 1) pour start: milk stream fades in (scene 2)
-            if morph_a is not None and t < cfg["morph_t1"]:
-                a = 1.0 if t < cfg["morph_t0"] else 1.0 - (t - cfg["morph_t0"]) / (cfg["morph_t1"] - cfg["morph_t0"])
-                _paste(cur, streamless, morph_a * a)
-            # 2) pitcher tips from upright into pouring (scene 2)
+            # 1) pitcher tips from upright into the pour (solid rotation, scene 2)
             if tilt_a is not None and t < 1.9:
-                if t < 1.0:
-                    ang, src = 6.0, streamless
-                elif t < 1.5:
-                    k = (t - 1.0) / 0.5
-                    ang = 6.0 * (1.0 - k)
-                    src = streamless * (1.0 - k) + base * k
-                else:
-                    ang, src = 0.0, base
+                ang = 6.0 if t < 1.0 else 6.0 * (1.0 - (t - 1.0) / 0.9)
                 if ang > 0.05:
                     bx0, by0, bx1, by1 = cfg["tilt_box"]
-                    patch = Image.fromarray(np.clip(src[by0:by1, bx0:bx1], 0, 255).astype(np.uint8))
+                    patch = Image.fromarray(np.clip(base[by0:by1, bx0:bx1], 0, 255).astype(np.uint8))
                     patch = patch.rotate(ang, resample=Image.BICUBIC)
-                    placed = src.copy()
+                    placed = base.copy()
                     placed[by0:by1, bx0:bx1] = np.asarray(patch).astype(np.float32)
                     _paste(cur, placed, tilt_a)
-            # 3) hand keeps shaking while pouring (scene 2)
-            if hand_a is not None and t >= cfg["morph_t1"]:
+            # 2) hand keeps shaking while pouring (scene 2)
+            if hand_a is not None and t >= 1.5:
                 sx = int(round(4.0 * math.sin(2 * math.pi * t / 1.2)))
                 sy = int(round(2.5 * math.sin(2 * math.pi * t / 1.9 + 1.0)))
                 if sx or sy:
                     _paste(cur, np.roll(base, (sy, sx), axis=(0, 1)), hand_a)
-            # 4) head / upper-body sway (scene 3)
+            # 3) head / upper-body sway (scene 3)
             if head_a is not None:
                 sx = int(round(3.5 * math.sin(2 * math.pi * t / 3.0)))
                 sy = int(round(2.5 * math.sin(2 * math.pi * t / 4.2 + 0.8)))
                 if sx or sy:
                     _paste(cur, np.roll(base, (sy, sx), axis=(0, 1)), head_a)
-            # 5) typing: hands swap up/down fast (scene 6)
-            if "typing" in vars_ and int(t / 0.22) % 2 == 1:
-                _paste(cur, vars_["typing"], alphas["typing"])
-            # 6) blinks: 5 per scene, 0.2s each
+            # 4) typing: hands PHYSICALLY travel from the keys up ~55% of the way
+            #    to the lifted pose and back down, stepped (scene 6)
+            if "typing" in vars_ and typing_off is not None:
+                k = _typing_k(t)
+                if k > 0.0:
+                    s_y = int(round((k - 1.0) * typing_off[1]))
+                    s_x = int(round((k - 1.0) * typing_off[0]))
+                    src = np.roll(vars_["typing"], (s_y, s_x), axis=(0, 1))
+                    _paste(cur, src, alphas["typing"])
+            # 5) blinks: stepped animation — lids switch closed for 5 frames (5x per scene)
             if "blink" in vars_:
                 for bt in cfg["blinks"]:
-                    if bt <= t < bt + 0.2:
+                    if bt <= t < bt + 0.18:
                         _paste(cur, vars_["blink"], alphas["blink"])
                         break
             Image.fromarray(np.clip(cur, 0, 255).astype(np.uint8)).save(
